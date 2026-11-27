@@ -10,8 +10,12 @@ The mod must be installed on the server; clients need it too so the item texture
 
 ## How to use
 
-- **Left-click** a villager (adult or baby) to pick it up. It does not get hurt. The villager item goes
-  into your inventory, or drops at your feet if the inventory is full. It costs nothing.
+- **Sneak + right-click** a villager (adult or baby) to pick it up. The villager item goes into your
+  inventory, or drops at your feet if the inventory is full. It costs nothing. A plain right-click still
+  opens trading, and left-click still hits, as in vanilla.
+- **Controller ([Controlify](https://modrinth.com/mod/controlify))**: hold or toggle sneak, then press the
+  use button while aiming at a villager. The mod reads the sneak state the game already syncs to the
+  server, so it does not care which input set it. Controlify is not required.
 - **Right-click** a block with the item to put the villager back in front of that face. In survival the
   item is used up; in creative you keep it.
 - Hover the item to see what is inside: custom name, profession and level (e.g. *Librarian - Apprentice*),
@@ -30,8 +34,8 @@ Babies get their own item (*Baby Villager*) with its own texture.
 
 ## Notes
 
-- Left-click always picks up a plain villager, whatever you hold, so you cannot hit villagers while this
-  mod is installed.
+- Sneak + right-click on a villager picks it up even while you hold a villager item; aim at a block to
+  put one down.
 - Picking up a villager frees its workstation, bed and meeting point, so it looks for new ones where you
   put it down. A villager that has traded keeps its profession.
 

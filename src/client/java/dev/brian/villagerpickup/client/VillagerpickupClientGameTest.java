@@ -5,6 +5,7 @@ import com.terraformersmc.modmenu.gui.ModsScreen;
 import dev.brian.villagerpickup.ModItems;
 import dev.brian.villagerpickup.StoredVillager;
 import dev.brian.villagerpickup.Villagerpickup;
+import com.mojang.blaze3d.platform.InputConstants;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.UUID;
@@ -15,6 +16,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.gui.screens.inventory.MerchantScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -30,7 +32,7 @@ import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.phys.AABB;
 
 /**
- * In-game test: boots the client, joins a world, picks villagers up with a real left-click and puts
+ * In-game test: boots the client, joins a world, picks villagers up with real sneak + right-click and puts
  * them back with a real right-click, asserting the stored data survives the round trip.
  * Run with {@code .\gradlew.bat runClientGameTest}; screenshots land in
  * {@code build\run\clientGameTest\screenshots}.
@@ -73,15 +75,39 @@ public class VillagerpickupClientGameTest implements FabricClientGameTest {
 			world.getServer().runCommand("time set day");
 			context.waitTicks(10);
 
-			// (a) adult librarian: left-click picks it up into the inventory with all its data
+			// (0) without sneaking, right-click still opens vanilla trading and left-click still hits
+			world.getServer().runCommand(LIBRARIAN);
+			context.waitTicks(5);
+			context.getInput().lookAt(MOB_POS);
+			context.waitTicks(3);
+			// Left-click first: right after a screen closes, the first click may only re-grab the mouse.
+			leftClick(context);
+			float health = world.getServer().computeOnServer(server -> villagers(server).getFirst().getHealth());
+			expect(villagerCount(world) == 1 && health < 20.0F, "left-click should hit the villager (health " + health + ")");
+			pass("left-click hits");
+			rightClick(context);
+			context.waitTicks(5);
+			boolean trade = context.computeOnClient(mc -> mc.gui.screen() instanceof MerchantScreen);
+			expect(trade, "plain right-click should open the trade screen");
+			expect(villagerCount(world) == 1, "plain right-click must not pick the villager up");
+			context.takeScreenshot("plain_use_trades");
+			context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+			context.waitTicks(10);
+			pass("plain right-click trades");
+			world.getServer().runCommand("kill @e[type=minecraft:villager]");
+			context.waitTicks(30); // dead mobs stay targetable during the death animation
+
+			// (a) adult librarian: sneak + right-click picks it up into the inventory with all its data
 			world.getServer().runCommand(LIBRARIAN);
 			context.waitTicks(5);
 			UUID original = world.getServer().computeOnServer(server -> villagers(server).getFirst().getUUID());
 			context.getInput().lookAt(MOB_POS);
 			context.waitTicks(3);
 			context.takeScreenshot("before_pickup");
-			leftClick(context);
-			expect(villagerCount(world) == 0, "villager should be gone after the left-click");
+			sneakUse(context);
+			expect(villagerCount(world) == 0, "villager should be gone after sneak + right-click");
+			boolean noScreen = context.computeOnClient(mc -> mc.gui.screen() == null);
+			expect(noScreen, "sneak pickup must not open the trade screen");
 			String held = world.getServer().computeOnServer(server -> {
 				ItemStack stack = player(server).getMainHandItem();
 				StoredVillager stored = stack.get(ModItems.STORED_VILLAGER);
@@ -154,8 +180,8 @@ public class VillagerpickupClientGameTest implements FabricClientGameTest {
 			context.waitTicks(5);
 			context.getInput().lookAt(MOB_POS);
 			context.waitTicks(3);
-			leftClick(context);
-			expect(villagerCount(world) == 0, "baby villager should be gone after the left-click");
+			sneakUse(context);
+			expect(villagerCount(world) == 0, "baby villager should be gone after sneak + right-click");
 			expectHeld(world, "villagerpickup:baby_villager");
 			context.getInput().lookAt(FLOOR);
 			context.waitTicks(3);
@@ -174,7 +200,9 @@ public class VillagerpickupClientGameTest implements FabricClientGameTest {
 			context.waitTicks(5);
 			context.getInput().lookAt(MOB_POS);
 			context.waitTicks(3);
-			leftClick(context);
+			sneakUse(context);
+			context.getInput().pressKey(InputConstants.KEY_ESCAPE); // vanilla trading may have opened
+			context.waitTicks(5);
 			int traders = world.getServer().computeOnServer(server -> server.overworld()
 				.getEntitiesOfClass(Entity.class, AREA, e -> e.getType() == EntityTypes.WANDERING_TRADER).size());
 			expect(traders == 1, "wandering trader must not be picked up");
@@ -189,7 +217,7 @@ public class VillagerpickupClientGameTest implements FabricClientGameTest {
 			context.waitTicks(5);
 			context.getInput().lookAt(MOB_POS);
 			context.waitTicks(3);
-			leftClick(context);
+			sneakUse(context);
 			expectHeld(world, "villagerpickup:villager");
 			context.getInput().lookAt(FLOOR);
 			context.waitTicks(3);
@@ -197,6 +225,16 @@ public class VillagerpickupClientGameTest implements FabricClientGameTest {
 			expect(villagerCount(world) == 1, "creative placement should spawn the villager");
 			expectHeld(world, "villagerpickup:villager");
 			pass("creative keeps the item");
+
+			// sneak + right-click on a villager while holding a villager item picks up (entity use wins)
+			context.getInput().lookAt(MOB_POS);
+			context.waitTicks(3);
+			sneakUse(context);
+			expect(villagerCount(world) == 0, "holding a villager item, sneak-use should still pick up");
+			int items = world.getServer().computeOnServer(server -> (int) player(server).getInventory()
+				.getNonEquipmentItems().stream().filter(s -> s.is(ModItems.VILLAGER)).count());
+			expect(items == 2, "expected 2 villager items after picking up while holding one, got " + items);
+			pass("pickup while holding a villager item");
 			world.getServer().runCommand("gamemode survival @p");
 
 			// (h) both item textures in the hotbar, next to the vanilla spawn egg
@@ -220,6 +258,16 @@ public class VillagerpickupClientGameTest implements FabricClientGameTest {
 
 	private static void leftClick(ClientGameTestContext context) {
 		context.getInput().pressKey(options -> options.keyAttack);
+		context.waitTicks(5);
+	}
+
+	/** Hold sneak (synced to the server like any sneak input), then use: the pickup gesture. */
+	private static void sneakUse(ClientGameTestContext context) {
+		context.getInput().holdKey(options -> options.keyShift);
+		context.waitTicks(5);
+		context.getInput().pressKey(options -> options.keyUse);
+		context.waitTicks(5);
+		context.getInput().releaseKey(options -> options.keyShift);
 		context.waitTicks(5);
 	}
 

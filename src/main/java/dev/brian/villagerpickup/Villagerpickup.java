@@ -1,7 +1,7 @@
 package dev.brian.villagerpickup;
 
 import net.fabricmc.api.ModInitializer;
-import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
@@ -30,18 +30,22 @@ public class Villagerpickup implements ModInitializer {
 	@Override
 	public void onInitialize() {
 		ModItems.initialize();
-		AttackEntityCallback.EVENT.register(Villagerpickup::onAttack);
+		UseEntityCallback.EVENT.register(Villagerpickup::onUseEntity);
 	}
 
 	/**
-	 * Left-clicking a villager picks it up instead of hurting it. Runs on both sides: the client
-	 * returns SUCCESS so it skips its own attack (Fabric still sends the attack packet), and the
-	 * server, which knows the real trading state, does the pickup.
+	 * Sneak + use (right-click, or Controlify's use button) on a villager picks it up instead of
+	 * opening the trade screen. Runs on both sides: the client returns SUCCESS so it skips the trade
+	 * screen and the other hand (Fabric still sends the interact packet), and the server, which knows
+	 * the real trading state, does the pickup. Sneaking is the player's synced shift state, never a
+	 * keyboard poll, so it works the same with a keyboard or a controller (hold or toggle sneak).
 	 */
-	public static InteractionResult onAttack(Player player, Level level, InteractionHand hand, Entity entity,
+	public static InteractionResult onUseEntity(Player player, Level level, InteractionHand hand, Entity entity,
 			EntityHitResult hit) {
 		boolean trading = entity instanceof Villager v && v.isTrading();
-		if (!PickupRules.canPickUp(targetOf(entity), entity.isAlive(), trading, player.isSpectator())) {
+		if (!PickupRules.isPickupHand(hand == InteractionHand.MAIN_HAND)
+				|| !PickupRules.canPickUp(targetOf(entity), entity.isAlive(), trading, player.isSpectator(),
+					player.isShiftKeyDown())) {
 			return InteractionResult.PASS;
 		}
 		if (!(level instanceof ServerLevel serverLevel)) {

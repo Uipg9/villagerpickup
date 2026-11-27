@@ -3,7 +3,7 @@
 	"id": "villagerpickup",
 	"version": "${version}",
 	"name": "Villager Pickup",
-	"description": "Left-click a villager to pick it up as an item, keeping its job, level, trades and name. Right-click a block to put it back.",
+	"description": "Sneak + right-click a villager to pick it up as an item, keeping its job, level, trades and name. Right-click a block to put it back.",
 	"authors": [
 		"Uipg9"
 	],

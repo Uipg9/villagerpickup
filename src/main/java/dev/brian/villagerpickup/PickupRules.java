@@ -13,8 +13,18 @@ public final class PickupRules {
 	private PickupRules() {
 	}
 
-	public static boolean canPickUp(Target target, boolean alive, boolean trading, boolean spectator) {
-		return target == Target.VILLAGER && alive && !trading && !spectator;
+	/**
+	 * Sneak + use picks up; a plain use stays vanilla trading. {@code sneaking} is the player's synced
+	 * shift state, so it does not matter whether a keyboard or a controller (Controlify) set it.
+	 */
+	public static boolean canPickUp(Target target, boolean alive, boolean trading, boolean spectator,
+			boolean sneaking) {
+		return target == Target.VILLAGER && alive && !trading && !spectator && sneaking;
+	}
+
+	/** The use event fires per hand; handling only the main hand means one pickup per click. */
+	public static boolean isPickupHand(boolean mainHand) {
+		return mainHand;
 	}
 
 	/** Item registry path: babies get their own item so they can have their own texture. */
