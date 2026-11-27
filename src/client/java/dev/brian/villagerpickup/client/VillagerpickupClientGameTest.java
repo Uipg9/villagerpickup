@@ -1,0 +1,292 @@
+package dev.brian.villagerpickup.client;
+
+import com.terraformersmc.modmenu.ModMenu;
+import com.terraformersmc.modmenu.gui.ModsScreen;
+import dev.brian.villagerpickup.ModItems;
+import dev.brian.villagerpickup.StoredVillager;
+import dev.brian.villagerpickup.Villagerpickup;
+import java.lang.reflect.Field;
+import java.util.List;
+import java.util.UUID;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.npc.villager.Villager;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.phys.AABB;
+
+/**
+ * In-game test: boots the client, joins a world, picks villagers up with a real left-click and puts
+ * them back with a real right-click, asserting the stored data survives the round trip.
+ * Run with {@code .\gradlew.bat runClientGameTest}; screenshots land in
+ * {@code build\run\clientGameTest\screenshots}.
+ */
+public class VillagerpickupClientGameTest implements FabricClientGameTest {
+	private static final BlockPos MOB_POS = new BlockPos(3, 101, 6);
+	private static final BlockPos FLOOR = MOB_POS.below();
+	private static final AABB AREA = new AABB(-2, 95, -2, 12, 110, 12);
+	private static final String LIBRARIAN = "summon minecraft:villager 3.5 101 6.5 {NoAI:1b,Rotation:[180f,0f],"
+		+ "CustomName:\"Bob\",Xp:15,VillagerData:{profession:\"minecraft:librarian\",level:2,type:\"minecraft:taiga\"},"
+		+ "Offers:{Recipes:["
+		+ "{buy:{id:\"minecraft:paper\",count:24},sell:{id:\"minecraft:emerald\",count:1},maxUses:16},"
+		+ "{buy:{id:\"minecraft:emerald\",count:5},buyB:{id:\"minecraft:book\",count:1},"
+		+ "sell:{id:\"minecraft:enchanted_book\",count:1,components:{\"minecraft:stored_enchantments\":{\"minecraft:mending\":1}}},"
+		+ "maxUses:12,uses:12}]}}";
+
+	@Override
+	public void runTest(ClientGameTestContext context) {
+		expect(FabricLoader.getInstance().isModLoaded(Villagerpickup.MOD_ID), Villagerpickup.MOD_ID + " is not loaded");
+
+		context.waitForScreen(TitleScreen.class);
+		context.waitTicks(60); // let the menu fade-in finish so the screenshot is clean
+
+		try (TestSingleplayerContext world = context.worldBuilder().create()) {
+			context.waitTicks(100);
+			boolean inWorld = context.computeOnClient(mc -> mc.player != null && mc.level != null);
+			expect(inWorld, "player/level missing after world creation");
+
+			for (String path : new String[] {"villager", "baby_villager"}) {
+				expect(BuiltInRegistries.ITEM.containsKey(Villagerpickup.id(path)), "item not registered: " + path);
+			}
+			pass("registration");
+
+			// Stage: stone platform, survival, player facing +Z towards where the villagers stand.
+			world.getServer().runCommand("gamemode survival @p");
+			world.getServer().runCommand("fill -2 100 -2 10 100 10 stone");
+			world.getServer().runCommand("fill -2 101 -2 10 105 10 air");
+			world.getServer().runCommand("kill @e[type=!minecraft:player]");
+			world.getServer().runCommand("tp @p 3.5 101 4.5 0 0");
+			world.getServer().runCommand("time set day");
+			context.waitTicks(10);
+
+			// (a) adult librarian: left-click picks it up into the inventory with all its data
+			world.getServer().runCommand(LIBRARIAN);
+			context.waitTicks(5);
+			UUID original = world.getServer().computeOnServer(server -> villagers(server).getFirst().getUUID());
+			context.getInput().lookAt(MOB_POS);
+			context.waitTicks(3);
+			context.takeScreenshot("before_pickup");
+			leftClick(context);
+			expect(villagerCount(world) == 0, "villager should be gone after the left-click");
+			String held = world.getServer().computeOnServer(server -> {
+				ItemStack stack = player(server).getMainHandItem();
+				StoredVillager stored = stack.get(ModItems.STORED_VILLAGER);
+				if (stored == null) {
+					return "no stored villager in " + stack;
+				}
+				return BuiltInRegistries.ITEM.getKey(stack.getItem()) + "|" + stored.data().profession().getRegisteredName()
+					+ "|" + stored.data().level() + "|" + stored.data().type().getRegisteredName() + "|" + stored.baby()
+					+ "|" + stored.name().map(Component::getString).orElse("-") + "|" + stored.offers().size()
+					+ "|" + stored.offers().get(1).outOfStock() + "|" + stack.getCount();
+			});
+			expect(held.equals("villagerpickup:villager|minecraft:librarian|2|minecraft:taiga|false|Bob|2|true|1"),
+				"picked-up item data: " + held);
+			pass("adult pickup");
+
+			// (b) tooltip text, read on the client from the synced component
+			List<String> tooltip = context.computeOnClient(mc -> mc.player.getMainHandItem()
+				.getTooltipLines(Item.TooltipContext.of(mc.level), mc.player, TooltipFlag.NORMAL)
+				.stream().map(Component::getString).toList());
+			for (String line : new String[] {"Bob", "Librarian - Apprentice", "Type: Taiga", "24x Paper -> 1x Emerald",
+					"5x Emerald + 1x Book -> 1x Enchanted Book (Mending) (out of stock)"}) {
+				expect(tooltip.stream().anyMatch(l -> l.contains(line)), "tooltip lacks '" + line + "': " + tooltip);
+			}
+			pass("tooltip text");
+
+			// (c) screenshot: hover the item in the survival inventory so the tooltip renders
+			context.getInput().pressKey(options -> options.keyInventory);
+			context.waitForScreen(InventoryScreen.class);
+			context.waitTicks(5);
+			hoverHotbarSlot(context, 0);
+			context.waitTicks(5);
+			boolean hovered = context.computeOnClient(mc -> {
+				Slot slot = (Slot) readField(mc.gui.screen(), "hoveredSlot");
+				return slot != null && slot.getItem().is(ModItems.VILLAGER);
+			});
+			expect(hovered, "mouse is not over the villager item slot");
+			context.takeScreenshot("tooltip_villager");
+			context.getInput().pressKey(options -> options.keyInventory);
+			context.waitTicks(5);
+
+			// (d) right-click the floor: the same villager comes back, the item is used up
+			context.getInput().lookAt(FLOOR);
+			context.waitTicks(3);
+			rightClick(context);
+			String placed = world.getServer().computeOnServer(server -> {
+				List<Villager> list = villagers(server);
+				if (list.size() != 1) {
+					return "villagers: " + list.size();
+				}
+				Villager v = list.getFirst();
+				return v.blockPosition().toShortString() + "|" + v.getVillagerData().profession().getRegisteredName()
+					+ "|" + v.getVillagerData().level() + "|" + v.getVillagerData().type().getRegisteredName()
+					+ "|" + v.getVillagerXp() + "|" + v.getCustomName().getString() + "|" + v.getOffers().size()
+					+ "|" + BuiltInRegistries.ITEM.getKey(v.getOffers().get(0).getResult().getItem())
+					+ "|" + v.getOffers().get(1).isOutOfStock()
+					+ "|" + v.isNoAi() + "|" + v.isBaby() + "|" + !v.getUUID().equals(original)
+					+ "|" + player(server).getMainHandItem().isEmpty();
+			});
+			expect(placed.equals("3, 101, 6|minecraft:librarian|2|minecraft:taiga|15|Bob|2|minecraft:emerald|true|true|false|true|true"),
+				"placed villager: " + placed);
+			pass("adult placed back with data, item consumed");
+			context.getInput().lookAt(MOB_POS);
+			context.waitTicks(5);
+			context.takeScreenshot("placed_back");
+			world.getServer().runCommand("kill @e[type=minecraft:villager]");
+			context.waitTicks(30); // dead mobs stay targetable during the death animation
+
+			// (e) baby: picked up into the baby item, comes back as a baby
+			world.getServer().runCommand("summon minecraft:villager 3.5 101 6.5 {NoAI:1b,Age:-24000}");
+			context.waitTicks(5);
+			context.getInput().lookAt(MOB_POS);
+			context.waitTicks(3);
+			leftClick(context);
+			expect(villagerCount(world) == 0, "baby villager should be gone after the left-click");
+			expectHeld(world, "villagerpickup:baby_villager");
+			context.getInput().lookAt(FLOOR);
+			context.waitTicks(3);
+			rightClick(context);
+			boolean baby = world.getServer().computeOnServer(server -> {
+				List<Villager> list = villagers(server);
+				return list.size() == 1 && list.getFirst().isBaby();
+			});
+			expect(baby, "the baby item should place a baby villager");
+			pass("baby round trip");
+			world.getServer().runCommand("kill @e[type=minecraft:villager]");
+			context.waitTicks(30); // dead mobs stay targetable during the death animation
+
+			// (f) wandering traders are not picked up
+			world.getServer().runCommand("summon minecraft:wandering_trader 3.5 101 6.5 {NoAI:1b}");
+			context.waitTicks(5);
+			context.getInput().lookAt(MOB_POS);
+			context.waitTicks(3);
+			leftClick(context);
+			int traders = world.getServer().computeOnServer(server -> server.overworld()
+				.getEntitiesOfClass(Entity.class, AREA, e -> e.getType() == EntityTypes.WANDERING_TRADER).size());
+			expect(traders == 1, "wandering trader must not be picked up");
+			expectHeld(world, "minecraft:air");
+			pass("wandering trader ignored");
+			world.getServer().runCommand("kill @e[type=minecraft:wandering_trader]");
+			context.waitTicks(30);
+
+			// (g) creative: pickup works, placing does not use the item up
+			world.getServer().runCommand("gamemode creative @p");
+			world.getServer().runCommand(LIBRARIAN);
+			context.waitTicks(5);
+			context.getInput().lookAt(MOB_POS);
+			context.waitTicks(3);
+			leftClick(context);
+			expectHeld(world, "villagerpickup:villager");
+			context.getInput().lookAt(FLOOR);
+			context.waitTicks(3);
+			rightClick(context);
+			expect(villagerCount(world) == 1, "creative placement should spawn the villager");
+			expectHeld(world, "villagerpickup:villager");
+			pass("creative keeps the item");
+			world.getServer().runCommand("gamemode survival @p");
+
+			// (h) both item textures in the hotbar, next to the vanilla spawn egg
+			world.getServer().runCommand("kill @e[type=minecraft:villager]");
+			context.waitTicks(30); // dead mobs stay targetable during the death animation
+			world.getServer().runCommand("item replace entity @p hotbar.1 with villagerpickup:baby_villager");
+			world.getServer().runCommand("item replace entity @p hotbar.2 with minecraft:villager_spawn_egg");
+			context.getInput().lookAt(0f, 20f);
+			context.waitTicks(10);
+			context.takeScreenshot("hotbar_items");
+
+			// Mod Menu (dev-only): the mod must be registered in its list and the Mods screen must open.
+			boolean listed = context.computeOnClient(mc -> ModMenu.MODS.containsKey(Villagerpickup.MOD_ID));
+			expect(listed, Villagerpickup.MOD_ID + " is not listed in Mod Menu");
+			context.setScreen(() -> new ModsScreen(null));
+			context.waitTicks(20);
+			context.takeScreenshot("mod_menu");
+			pass("mod menu");
+		}
+	}
+
+	private static void leftClick(ClientGameTestContext context) {
+		context.getInput().pressKey(options -> options.keyAttack);
+		context.waitTicks(5);
+	}
+
+	private static void rightClick(ClientGameTestContext context) {
+		context.getInput().pressKey(options -> options.keyUse);
+		context.waitTicks(5);
+	}
+
+	/** Moves the real cursor onto a hotbar slot of the open container screen. */
+	private static void hoverHotbarSlot(ClientGameTestContext context, int hotbarIndex) {
+		double[] pos = context.computeOnClient(mc -> {
+			if (!(mc.gui.screen() instanceof AbstractContainerScreen<?> screen)) {
+				return null;
+			}
+			Slot target = screen.getMenu().slots.stream()
+				.filter(s -> s.container == mc.player.getInventory() && s.getContainerSlot() == hotbarIndex)
+				.findFirst().orElseThrow();
+			int left = (int) readField(screen, "leftPos");
+			int top = (int) readField(screen, "topPos");
+			double scale = mc.getWindow().getGuiScale();
+			return new double[] {(left + target.x + 8) * scale, (top + target.y + 8) * scale};
+		});
+		expect(pos != null, "no container screen open");
+		context.getInput().setCursorPos(pos[0], pos[1]);
+	}
+
+	/** Test-only access to protected screen fields (names are stable: the game is unobfuscated). */
+	private static Object readField(Object target, String name) {
+		for (Class<?> c = target.getClass(); c != null; c = c.getSuperclass()) {
+			try {
+				Field f = c.getDeclaredField(name);
+				f.setAccessible(true);
+				return f.get(target);
+			} catch (NoSuchFieldException ignored) {
+				// keep walking up
+			} catch (IllegalAccessException e) {
+				throw new AssertionError(e);
+			}
+		}
+		throw new AssertionError("field " + name + " not found on " + target.getClass());
+	}
+
+	private static ServerPlayer player(MinecraftServer server) {
+		return server.getPlayerList().getPlayers().getFirst();
+	}
+
+	private static List<Villager> villagers(MinecraftServer server) {
+		return server.overworld().getEntitiesOfClass(Villager.class, AREA, Entity::isAlive);
+	}
+
+	private static int villagerCount(TestSingleplayerContext world) {
+		return world.getServer().computeOnServer(server -> villagers(server).size());
+	}
+
+	private static void expectHeld(TestSingleplayerContext world, String id) {
+		String actual = world.getServer().computeOnServer(server ->
+			BuiltInRegistries.ITEM.getKey(player(server).getMainHandItem().getItem()).toString());
+		expect(actual.equals(id), "expected " + id + " in the main hand but held " + actual);
+	}
+
+	private static void pass(String step) {
+		System.out.println("[villagerpickup-gametest] PASS " + step);
+	}
+
+	private static void expect(boolean condition, String message) {
+		if (!condition) {
+			throw new AssertionError(message);
+		}
+	}
+}

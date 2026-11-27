@@ -1,0 +1,31 @@
+{
+	"schemaVersion": 1,
+	"id": "villagerpickup",
+	"version": "${version}",
+	"name": "Villager Pickup",
+	"description": "Left-click a villager to pick it up as an item, keeping its job, level, trades and name. Right-click a block to put it back.",
+	"authors": [
+		"Uipg9"
+	],
+	"contact": {
+		"homepage": "https://github.com/Uipg9/villagerpickup",
+		"sources": "https://github.com/Uipg9/villagerpickup"
+	},
+	"license": "CC0-1.0",
+	"icon": "assets/villagerpickup/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"dev.brian.villagerpickup.Villagerpickup"
+		],
+		"fabric-client-gametest": [
+			"dev.brian.villagerpickup.client.VillagerpickupClientGameTest"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

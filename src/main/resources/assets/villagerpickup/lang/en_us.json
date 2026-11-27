@@ -1,0 +1,7 @@
+{
+	"item.villagerpickup.villager": "Villager",
+	"item.villagerpickup.baby_villager": "Baby Villager",
+	"tooltip.villagerpickup.empty": "Empty",
+	"tooltip.villagerpickup.type": "Type: %s",
+	"tooltip.villagerpickup.baby": "Baby"
+}
