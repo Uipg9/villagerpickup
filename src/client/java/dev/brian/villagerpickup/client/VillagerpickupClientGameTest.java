@@ -4,6 +4,7 @@ import com.terraformersmc.modmenu.ModMenu;
 import com.terraformersmc.modmenu.gui.ModsScreen;
 import dev.brian.villagerpickup.ModItems;
 import dev.brian.villagerpickup.StoredVillager;
+import dev.brian.villagerpickup.VillagerItem;
 import dev.brian.villagerpickup.Villagerpickup;
 import com.mojang.blaze3d.platform.InputConstants;
 import java.lang.reflect.Field;
@@ -21,14 +22,20 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.npc.villager.Villager;
+import net.minecraft.world.entity.npc.villager.VillagerProfession;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
 
 /**
@@ -237,6 +244,101 @@ public class VillagerpickupClientGameTest implements FabricClientGameTest {
 			pass("pickup while holding a villager item");
 			world.getServer().runCommand("gamemode survival @p");
 
+			// (i) villager items do not burn
+			boolean fireproof = world.getServer().computeOnServer(server -> {
+				ItemStack stack = player(server).getMainHandItem();
+				ServerLevel level = server.overworld();
+				return stack.is(ModItems.VILLAGER) && !stack.canBeHurtBy(level.damageSources().lava())
+					&& !stack.canBeHurtBy(level.damageSources().inFire());
+			});
+			expect(fireproof, "villager items should be fire resistant");
+			pass("fire resistant");
+
+			// (j) placing into a 1-high gap fails and keeps the item (it would suffocate)
+			world.getServer().runCommand("setblock 3 102 6 stone");
+			context.waitTicks(3);
+			context.getInput().lookAt(FLOOR);
+			context.waitTicks(3);
+			rightClick(context);
+			expect(villagerCount(world) == 0, "placing into a 1-high gap must not spawn the villager");
+			expectHeld(world, "villagerpickup:villager");
+			pass("no placement into a 1-high gap");
+			world.getServer().runCommand("setblock 3 102 6 air");
+			context.waitTicks(3);
+
+			// (k) never-opened librarian: the trades shown in the tooltip are the ones it comes back with
+			String offers = world.getServer().computeOnServer(server -> {
+				ServerLevel level = server.overworld();
+				Villager v = spawnVillager(level, new BlockPos(7, 101, 8));
+				v.setVillagerData(v.getVillagerData().withProfession(level.registryAccess(), VillagerProfession.LIBRARIAN));
+				ItemStack stack = VillagerItem.capture(v, level);
+				v.discard();
+				StoredVillager stored = stack.get(ModItems.STORED_VILLAGER);
+				Villager back = VillagerItem.release(stored, level, new BlockPos(7, 101, 8), 0.0F);
+				if (back == null) {
+					return "release failed";
+				}
+				List<StoredVillager.Offer> restored = back.getOffers().stream().map(o -> new StoredVillager.Offer(
+					o.getCostA().copy(), o.getCostB().copy(), o.getResult().copy(), o.isOutOfStock())).toList();
+				back.discard();
+				if (stored.offers().isEmpty()) {
+					return "no offers stored";
+				}
+				return restored.equals(stored.offers()) ? "ok" : "stored " + stored.offers() + " but restored " + restored;
+			});
+			expect(offers.equals("ok"), "unopened librarian offers: " + offers);
+			pass("unopened offers match tooltip");
+
+			// (l) sleeping villager: capture frees the bed and the released villager does not go back to it
+			world.getServer().runCommand("setblock 8 101 3 minecraft:red_bed[facing=south,part=foot]");
+			world.getServer().runCommand("setblock 8 101 4 minecraft:red_bed[facing=south,part=head]");
+			context.waitTicks(3);
+			String sleep = world.getServer().computeOnServer(server -> {
+				ServerLevel level = server.overworld();
+				BlockPos bed = new BlockPos(8, 101, 4);
+				Villager v = spawnVillager(level, new BlockPos(8, 101, 2));
+				v.startSleeping(bed);
+				if (!v.isSleeping() || !level.getBlockState(bed).getValue(BlockStateProperties.OCCUPIED)) {
+					return "setup: villager not asleep in the bed";
+				}
+				ItemStack stack = VillagerItem.capture(v, level);
+				v.discard();
+				boolean occupied = level.getBlockState(bed).getValue(BlockStateProperties.OCCUPIED);
+				Villager back = VillagerItem.release(stack.get(ModItems.STORED_VILLAGER), level, new BlockPos(7, 101, 8), 0.0F);
+				if (back == null) {
+					return "release failed";
+				}
+				String result = occupied + "|" + back.isSleeping() + "|" + back.getSleepingPos().isPresent();
+				back.discard();
+				return result;
+			});
+			expect(sleep.equals("false|false|false"), "sleeping capture (occupied|sleeping|sleepingPos): " + sleep);
+			pass("sleeping villager frees its bed");
+			world.getServer().runCommand("fill 8 101 3 8 101 4 air");
+
+			// (m) leashed villager: the lead drops where it was picked up, the stored villager is not leashed
+			String leash = world.getServer().computeOnServer(server -> {
+				ServerLevel level = server.overworld();
+				Villager v = spawnVillager(level, new BlockPos(7, 101, 8));
+				v.setLeashedTo(player(server), true);
+				if (!v.isLeashed()) {
+					return "setup: not leashed";
+				}
+				ItemStack stack = VillagerItem.capture(v, level);
+				v.discard();
+				int leads = level.getEntitiesOfClass(ItemEntity.class, AREA, e -> e.getItem().is(Items.LEAD)).size();
+				Villager back = VillagerItem.release(stack.get(ModItems.STORED_VILLAGER), level, new BlockPos(7, 101, 8), 0.0F);
+				if (back == null) {
+					return "release failed";
+				}
+				String result = leads + "|" + back.isLeashed();
+				back.discard();
+				return result;
+			});
+			expect(leash.equals("1|false"), "leashed capture (dropped leads|leashed): " + leash);
+			pass("leash dropped on pickup");
+			world.getServer().runCommand("kill @e[type=minecraft:item]");
+
 			// (h) both item textures in the hotbar, next to the vanilla spawn egg
 			world.getServer().runCommand("kill @e[type=minecraft:villager]");
 			context.waitTicks(30); // dead mobs stay targetable during the death animation
@@ -308,6 +410,15 @@ public class VillagerpickupClientGameTest implements FabricClientGameTest {
 			}
 		}
 		throw new AssertionError("field " + name + " not found on " + target.getClass());
+	}
+
+	/** A fresh, AI-less villager standing at {@code pos} (server thread only). */
+	private static Villager spawnVillager(ServerLevel level, BlockPos pos) {
+		Villager v = EntityTypes.VILLAGER.create(level, EntitySpawnReason.COMMAND);
+		v.snapTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0.0F, 0.0F);
+		v.setNoAi(true);
+		level.addFreshEntity(v);
+		return v;
 	}
 
 	private static ServerPlayer player(MinecraftServer server) {

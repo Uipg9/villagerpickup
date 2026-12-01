@@ -18,6 +18,8 @@ The mod must be installed on the server; clients need it too so the item texture
   server, so it does not care which input set it. Controlify is not required.
 - **Right-click** a block with the item to put the villager back in front of that face. In survival the
   item is used up; in creative you keep it.
+  If there is no room for the villager there (under a block, in a 1-high gap) nothing happens and you
+  keep the item.
 - Hover the item to see what is inside: custom name, profession and level (e.g. *Librarian - Apprentice*),
   villager type, *Baby* for babies, and every trade (`24x Paper -> 1x Emerald`, out-of-stock trades marked).
 
@@ -38,6 +40,12 @@ Babies get their own item (*Baby Villager*) with its own texture.
   put one down.
 - Picking up a villager frees its workstation, bed and meeting point, so it looks for new ones where you
   put it down. A villager that has traded keeps its profession.
+- Sleeping villagers can be picked up: they wake up and their bed is freed. A leashed villager drops its
+  lead where it was picked up.
+- Trades are fixed at pickup, even for a villager nobody has traded with yet, so the tooltip shows exactly
+  the trades it comes back with.
+- Villager items are fire resistant: a dropped one survives lava and fire. Like any dropped item it still
+  despawns after 5 minutes.
 
 ## Development
 

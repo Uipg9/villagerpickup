@@ -28,6 +28,7 @@ import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** A villager in item form. Right-click a block to put it back with all its data. */
@@ -41,11 +42,21 @@ public class VillagerItem extends Item {
 	 * meeting point first so others can claim them (vanilla only does that when a villager dies).
 	 */
 	public static ItemStack capture(Villager villager, ServerLevel level) {
+		// Wake it first: otherwise its bed stays OCCUPIED and the saved sleeping pos pulls it back there.
+		if (villager.isSleeping()) {
+			villager.stopSleeping();
+		}
+		if (villager.isLeashed()) {
+			villager.dropLeash(); // the lead drops here instead of vanishing with the villager
+		}
 		for (MemoryModuleType<GlobalPos> poi : Villager.POI_MEMORIES.keySet()) {
 			villager.releasePoi(poi);
 			villager.getBrain().eraseMemory(poi);
 		}
 		villager.stopRiding();
+		// Offers are generated lazily and only saved once generated, so generate them before saving:
+		// otherwise the tooltip (which calls getOffers) would show trades the restored villager never gets.
+		villager.getOffers();
 		TagValueOutput out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
 		villager.saveWithoutId(out);
 		CompoundTag tag = out.buildResult();
@@ -83,6 +94,15 @@ public class VillagerItem extends Item {
 		// Like spawn eggs: into a passable block (grass, snow layer) directly, else in front of the face.
 		BlockPos pos = level.getBlockState(clicked).getCollisionShape(level, clicked).isEmpty()
 			? clicked : clicked.relative(context.getClickedFace());
+		double x = pos.getX() + 0.5;
+		double y = pos.getY();
+		double z = pos.getZ() + 0.5;
+		AABB box = stored.baby()
+			? EntityTypes.VILLAGER.getDimensions().scale(0.5F).makeBoundingBox(x, y, z) // vanilla baby scale
+			: EntityTypes.VILLAGER.getSpawnAABB(x, y, z);
+		if (!level.noCollision(box)) {
+			return InteractionResult.FAIL; // would suffocate (under a block, in a 1-high gap): keep the item
+		}
 		Player player = context.getPlayer();
 		float yaw = player != null ? player.getYRot() + 180.0F : 0.0F;
 		if (release(stored, level, pos, yaw) == null) {

@@ -25,8 +25,9 @@ public final class ModItems {
 
 	private static VillagerItem register(String path) {
 		ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, Villagerpickup.id(path));
+		// Fire resistant: a dropped villager item must not burn up in lava or fire.
 		return Registry.register(BuiltInRegistries.ITEM, key,
-			new VillagerItem(new Item.Properties().setId(key).stacksTo(1)));
+			new VillagerItem(new Item.Properties().setId(key).stacksTo(1).fireResistant()));
 	}
 
 	public static VillagerItem itemFor(boolean baby) {
